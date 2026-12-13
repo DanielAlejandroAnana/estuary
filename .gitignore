@@ -32,3 +32,4 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+.neon

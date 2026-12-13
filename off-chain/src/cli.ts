@@ -1,3 +1,4 @@
+import { output, TxBuilder } from "@meshsdk/core";
 import { hasBundledBlueprint } from "./blueprint.js";
 import {
   createWalletFromEnv,
@@ -87,6 +88,32 @@ async function main() {
     await app.submit();
     await waitForTx(provider, app.txHash);
     console.log("Applied pause =", cmd === "pause", "tx:", app.txHash);
+  }
+
+  if (cmd === "send-ada") {
+    const [recipient, adaRaw = "100"] = args;
+    const expectedPrefix = env.network === "mainnet" ? "addr1" : "addr_test1";
+    if (!recipient || !recipient.startsWith(expectedPrefix)) {
+      throw new Error(`Invalid recipient address for ${env.network}: expected ${expectedPrefix}...`);
+    }
+    const ada = Number(adaRaw);
+    if (!Number.isFinite(ada) || ada < 2) {
+      throw new Error(`Invalid ADA amount "${adaRaw}": must be a number >= 2`);
+    }
+    const lovelace = BigInt(Math.round(ada * 1_000_000));
+    const built = await new TxBuilder({ network, provider }).build(
+      [output({ address: recipient, value: { lovelace } })],
+      { payer: wallet },
+    );
+    await built.sign();
+    await built.submit();
+    console.log("Sent", ada, "ADA to", recipient);
+    console.log("  txHash:", built.txHash);
+    if (env.network === "preprod") {
+      console.log(`  explorer: https://preprod.cardanoscan.io/transaction/${built.txHash}`);
+    }
+    await waitForTx(provider, built.txHash);
+    console.log("Confirmed tx:", built.txHash);
   }
 }
 

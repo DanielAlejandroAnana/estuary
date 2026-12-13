@@ -72,6 +72,11 @@ export class EngineController {
     return this.engine.listPnlLedger(25);
   }
 
+  @Get("liquidations")
+  async liquidations() {
+    return this.engine.evaluateLpLoanHealth();
+  }
+
   @Post("tick")
   async tick() {
     return this.engine.runTick();

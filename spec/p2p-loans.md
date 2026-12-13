@@ -1,6 +1,6 @@
-# P2P & LP-Token Collateralized Loans Specification (Strategy #3)
+# P2P & LP-Token Collateralized Loans Specification (Strategy #3 + Integrated B2 Farm)
 
-> Status: **Phase 1/2 Spec (Merged with 2 + 3 + 8 Stack)**
+> Status: **Phase 2 Spec (Merged with 2 + 3 + 8 Stack & Integrated Option B2 Farming)**
 > Target Phase: **Phase 2 (Yaci DevKit → Demeter Preprod, powered by Phase 1 `#8` Unwinder & `#2` Stop-Loss Composer)**
 
 ## 1. Overview
@@ -51,10 +51,21 @@ stateDiagram-v2
 **Parameters**:
 - `settings_policy: PolicyId`
 - `settings_token_name: AssetName`
-- `thread_policy: PolicyId`
+- `loan_thread` minting policy is parameterized by `(settings_policy, settings_token_name, loan_script_hash)` (zero-cycle DAG).
 
 **`LoanDatum` (Inline CIP-32)**:
 ```aiken
+pub type LoanMode {
+  FixedTermP2P
+  LpCollateral {
+    pool_nft: AssetClass,
+    oracle_nft: AssetClass,
+    max_ltv_bps: Int,
+    liq_threshold_bps: Int,
+    liq_bonus_bps: Int,
+  }
+}
+
 pub type LoanStatus {
   Open
   Active {
@@ -74,6 +85,11 @@ pub type LoanDatum {
   principal_amount: Int,
   interest_amount: Int,
   duration_ms: Int,
+  thread_policy: PolicyId,
+  loan_mode: LoanMode,
+  /// Option B2: optional RewardTreasury vault NFT for earning ESTUARY farm rewards while borrowed.
+  farm_vault: Option<AssetClass>,
+  last_claimed_at_ms: Int,
   status: LoanStatus,
 }
 ```
@@ -82,9 +98,11 @@ pub type LoanDatum {
 ```aiken
 pub type LoanRedeemer {
   Cancel
-  Fund { loan_out_ix: Int, borrower_out_ix: Int }
-  Repay { lender_out_ix: Int }
+  Fund { loan_out_ix: Int, borrower_out_ix: Int, treasury_out_ix: Option<Int> }
+  Repay { lender_out_ix: Int, borrower_out_ix: Option<Int> }
   Liquidate
+  LiquidateUnderwater { pool_ref_ix: Int, oracle_ref_ix: Int, lender_out_ix: Int }
+  ClaimFarmRewards { loan_out_ix: Int, treasury_in_ix: Int }
 }
 ```
 
@@ -95,25 +113,37 @@ pub type LoanRedeemer {
    - **Pause-exempt** (`S-I3`).
    - Mints nothing under `thread_policy`.
 
-2. **`Fund { loan_out_ix, borrower_out_ix }`** (`status == Open`):
+2. **`Fund { loan_out_ix, borrower_out_ix, treasury_out_ix }`** (`status == Open`):
    - Requires `EstuarySettings` reference input with `pause_protocol == False`.
    - Requires finite validity range upper bound `tx_upper_bound`; computes `expected_deadline = tx_upper_bound + duration_ms`.
-   - Mints **exactly `+1`** `thread_name` under `thread_policy` (bound to `own_input_ref` so the thread NFT is globally unique).
-   - `outputs[loan_out_ix]` returns to the **same `loan_escrow` payment credential** carrying the original collateral + `+1` Loan Thread NFT, preserving all immutable loan terms, with `status = Active { lender_cred, lender_payout, deadline_ms: expected_deadline, thread_name }`.
-   - `outputs[borrower_out_ix]` goes to `borrower_payout`, contains at least `(principal_asset, principal_amount)`, and attaches inline datum `own_input_ref` (**double-satisfaction guard**, matching `contracts-library` `prev_input` convention).
+   - Mints **exactly `+1`** `thread_name` under `datum.thread_policy` (bound to `own_input_ref` so the thread NFT is globally unique).
+   - `outputs[loan_out_ix]` returns to the **same `loan_escrow` payment credential** carrying the original collateral + `+1` Loan Thread NFT, preserving all immutable loan terms, setting `last_claimed_at_ms = tx_upper_bound`, and `status = Active { lender_cred, lender_payout, deadline_ms: expected_deadline, thread_name }`.
+   - `outputs[borrower_out_ix]` goes to `borrower_payout`, contains at least `(principal_asset, principal_amount)`, and attaches inline `OutputReceiptDatum { source_ref: own_input_ref, tag: None }` (**double-satisfaction guard**, `L-R1`).
+   - If `loan_mode` is `LpCollateral` and `orig_fee = (principal_amount * params.loan_origination_fee_bps) / 10_000 > 0`, `outputs[treasury_out_ix]` pays at least `(principal_asset, orig_fee)` to `params.treasury` tagged with `own_input_ref`.
 
-3. **`Repay { lender_out_ix }`** (`status == Active { lender_payout, deadline_ms, thread_name, .. }`):
+3. **`Repay { lender_out_ix, borrower_out_ix }`** (`status == Active { lender_payout, deadline_ms, thread_name, .. }`):
    - **Pause-exempt** (`S-I3`).
    - Requires `tx_upper_bound <= deadline_ms` (cannot repay after maturity; avoids race with liquidation).
    - Requires `thread_policy` mints **exactly `-1` `thread_name`** (burns the Loan Thread NFT).
-   - `outputs[lender_out_ix]` goes to `lender_payout`, contains at least `(principal_asset, principal_amount + interest_amount)`, and attaches inline datum `own_input_ref` (**double-satisfaction guard**).
-   - Collateral is now unlocked for the Borrower (or whoever builds/receives change in the tx; optionally require Borrower authorization or let anyone repay on Borrower's behalf while releasing collateral to `borrower_payout`—**Estuary rule**: require `borrower_cred` authorization OR release collateral to `borrower_payout` tagged with `own_input_ref` so a third party cannot steal collateral by repaying on Borrower's behalf!).
+   - `outputs[lender_out_ix]` goes to `lender_payout`, contains at least `(principal_asset, principal_amount + interest_amount)`, and attaches inline `OutputReceiptDatum { source_ref: own_input_ref, tag: None }` (**double-satisfaction guard**).
+   - **Anti-theft (`L-R2`)**: either `borrower_cred` authorizes the transaction OR `outputs[borrower_out_ix]` returns at least `(collateral_asset, collateral_amount)` to `borrower_payout` tagged with `own_input_ref`.
 
 4. **`Liquidate`** (`status == Active { lender_cred, deadline_ms, thread_name, .. }`):
    - **Pause-exempt** (`S-I3`).
    - Requires `tx_lower_bound > deadline_ms` (strictly past deadline).
    - Authorized by `lender_cred`.
    - Requires `thread_policy` mints **exactly `-1` `thread_name`**.
+
+5. **`LiquidateUnderwater { pool_ref_ix, oracle_ref_ix, lender_out_ix }`** (`status == Active`, `loan_mode == LpCollateral`):
+   - **Pause-exempt** (`S-I3`) so bad debt can always be cleared.
+   - Reads `reference_inputs[pool_ref_ix]` carrying `pool_nft` (`PoolDatum`) and `reference_inputs[oracle_ref_ix]` carrying `oracle_nft` (`OracleDatum` with `tx_upper_bound <= valid_until_ms`).
+   - Computes underlying LP reserves (`lp_a = collateral_amount * r_a / total_lp`, `lp_b = collateral_amount * r_b / total_lp`) and checks division-free inequality `(principal_amount + interest_amount) * price_denom * 10_000 > (lp_a * price_num + lp_b * price_denom) * liq_threshold_bps`.
+   - Burns `-1` `thread_name` and pays `>= principal_amount + interest_amount` to `lender_payout` at `outputs[lender_out_ix]` tagged with `own_input_ref`, releasing raw `ESTUARY_LP` to the liquidator/`#8` engine for DEX unwinding.
+
+6. **`ClaimFarmRewards { loan_out_ix, treasury_in_ix }`** (Option B2, `status == Active`, `farm_vault == Some(vault_nft)`):
+   - Requires `EstuarySettings.pause_protocol == False` and `borrower_cred` authorization.
+   - Verifies `inputs[treasury_in_ix]` spends the matching `RewardTreasury` UTxO carrying `vault_nft` (`== 1`).
+   - Recreates the `Active` loan UTxO at `outputs[loan_out_ix]` with identical collateral, `+1` thread NFT, and identical `LoanDatum` except `last_claimed_at_ms = tx_upper_bound`. Unclaimed farm rewards are forfeited on liquidation.
 
 ---
 

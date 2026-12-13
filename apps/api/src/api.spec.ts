@@ -8,23 +8,26 @@ import { firstValueFrom, of, throwError } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { AppModule } from "./app.module.js";
+import { CardanoTxService } from "./core/cardano-tx.service.js";
 import { ChainProviderService } from "./core/chain-provider.service.js";
 import { DrizzleService } from "./core/drizzle.service.js";
 import { IdempotencyInterceptor } from "./core/idempotency.interceptor.js";
 import {
   dexPoolSnapshots,
+  farmVaults,
+  p2pLoans,
   pendingTxs,
   protocolSettingsState,
   smartIntents,
   solverPnlLedger,
+  stakingPositions,
 } from "./core/schema.js";
 import { RollbackProjectorService } from "./indexer/rollback-projector.service.js";
-import {
-  DefaultDryRunExecutor,
-  ExecutionEngineService,
-  type TxExecutorPort,
-} from "./modules/engine/execution-engine.service.js";
-import { IntentsController } from "./modules/intents/intents.controller.js";
+import { DefaultDryRunExecutor, ExecutionEngineService, type TxExecutorPort } from "./modules/engine/execution-engine.service.js";
+import { BuildIntentTxCommand, BuildIntentTxHandler, IntentsController } from "./modules/intents/intents.controller.js";
+import { LoansController } from "./modules/loans/loans.controller.js";
+import { StakingController } from "./modules/staking/staking.controller.js";
+import { TxController } from "./modules/tx/tx.controller.js";
 import { WalletsController } from "./modules/wallets/wallets.controller.js";
 
 function mockHttpContext(headers: Record<string, string>, body: Record<string, unknown>, path = "/api/v1/intents/tx/build") {
@@ -312,12 +315,47 @@ describe("Estuary API — Core, Rollback Projector & Strategy #8 Execution Engin
 
       expect(app.get(ExecutionEngineService)).toBeInstanceOf(ExecutionEngineService);
       expect(app.get(IntentsController)).toBeInstanceOf(IntentsController);
+      expect(app.get(LoansController)).toBeInstanceOf(LoansController);
+      expect(app.get(StakingController)).toBeInstanceOf(StakingController);
       expect(app.get(WalletsController)).toBeInstanceOf(WalletsController);
       expect(app.get(ChainProviderService)).toBeInstanceOf(ChainProviderService);
+      expect(app.get(CardanoTxService)).toBeInstanceOf(CardanoTxService);
       expect(Object.keys(doc.paths).length).toBeGreaterThan(0);
     } finally {
       await app.close();
     }
+  });
+
+  it("builds demo fallback intent tx in offline mode and relays TxController submit", async () => {
+    process.env.ESTUARY_OFFLINE_TEST = "1";
+    const chainProvider = new ChainProviderService();
+    const cardanoTx = new CardanoTxService(chainProvider);
+    const handler = new BuildIntentTxHandler(drizzle, cardanoTx);
+
+    const built = await handler.execute(
+      new BuildIntentTxCommand(
+        "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t",
+        "ComposedSwap",
+        "lovelace",
+        "5000000",
+        "lovelace",
+        "2000000",
+        { kind: "Immediate" },
+        "2000000",
+        3_600_000,
+      ),
+    );
+    expect(built.mode).toBe("demo");
+    expect(built.intentId).toBeDefined();
+
+    const txCtrl = new TxController(drizzle, chainProvider, cardanoTx);
+    const sub = await txCtrl.submit({
+      txHash: built.txHash,
+      signedCbor: "84a400",
+      walletAddress: "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t",
+    });
+    expect(sub.status).toBe("SUBMITTED");
+    expect(sub.submittedOnChain).toBe(false);
   });
 
   it("associates, CIP-8 verifies, flags Mainnet mismatch, lists, and dissociates Lace wallets", async () => {
@@ -361,5 +399,145 @@ describe("Estuary API — Core, Rollback Projector & Strategy #8 Execution Engin
     const del = await wallets.dissociate(assoc.bech32Address);
     expect(del.dissociated).toBe(true);
     expect((await wallets.list()).length).toBe(1);
+  });
+
+  it("supports Option B2 claimFarmRewards on active #3 LP-collateral loan and #8 underwater LP liquidation", async () => {
+    const engine = new ExecutionEngineService(drizzle, new DefaultDryRunExecutor());
+    const loansCtrl = new LoansController(drizzle, engine);
+    const now = 2_000_000;
+
+    await drizzle.db.insert(dexPoolSnapshots).values({
+      id: "estuary-ada-usdm",
+      dexName: "estuary",
+      poolId: "estuary_pool_ada_usdm",
+      assetA: "lovelace",
+      assetB: "usdm",
+      reserveA: "100000000",
+      reserveB: "100000000",
+      feeBps: 30,
+      batcherFeeLovelace: "0",
+      utxoRef: "pool#0",
+      slot: 1,
+    });
+
+    await drizzle.db.insert(farmVaults).values({
+      vaultId: "vault-1",
+      vaultNft: "vault_nft_1",
+      pairLabel: "ADA/USDM LP Farm",
+      stakedAsset: "estuary_lp",
+      rewardAsset: "estuary_token",
+      rewardBalance: "50000000",
+      rateNum: "1",
+      rateDenom: "1000000",
+      vestingDurationMs: 0,
+      utxoRef: "v#0",
+      slot: 1,
+    });
+
+    await drizzle.db.insert(p2pLoans).values({
+      loanId: "lp-loan-b2-1",
+      utxoRef: "loan#0",
+      loanMode: "LpCollateral",
+      status: "ACTIVE",
+      borrowerCred: "addr_test1_borrower",
+      lenderCred: "addr_test1_lender",
+      collateralAsset: "estuary_lp",
+      collateralAmount: "50000000",
+      principalAsset: "usdm",
+      principalAmount: "60000000",
+      interestAmount: "6000000",
+      durationMs: 86_400_000,
+      deadlineMs: now + 86_400_000,
+      poolId: "estuary_pool_ada_usdm",
+      oracleNftUnit: "oracle_ada_usd",
+      liqThresholdBps: 8000,
+      liqBonusBps: 500,
+      farmVaultId: "vault-1",
+      lastClaimedAtMs: now - 100_000,
+      rawDatum: {},
+      slot: 1,
+    });
+
+    const claimed = await loansCtrl.claimFarmRewards("lp-loan-b2-1", { nowMs: now });
+    expect(claimed.claimedEstuaryReward).toBe("5000000");
+    expect(claimed.payoutMode).toBe("IMMEDIATE");
+
+    engine.upsertOracle({
+      oracleNftUnit: "oracle_ada_usd",
+      priceNum: 40n,
+      priceDenom: 100n,
+      validUntilMs: now + 100_000,
+    });
+    const tick = await engine.runTick(now, 15);
+    expect(tick.executedLiquidations).toEqual(["lp-loan-b2-1"]);
+
+    const [updatedLoan] = await drizzle.db
+      .select()
+      .from(p2pLoans)
+      .where(eq(p2pLoans.loanId, "lp-loan-b2-1"));
+    expect(updatedLoan?.status).toBe("LIQUIDATED");
+
+    const pnlRows = await drizzle.db.select().from(solverPnlLedger);
+    expect(pnlRows.some((r) => r.strategy === "LIQUIDATION")).toBe(true);
+  });
+
+  it("allows pause-exempt EmergencyUnstake even when protocol is paused (S-I3, K-I4)", async () => {
+    const stakingCtrl = new StakingController(drizzle);
+
+    await drizzle.db.insert(protocolSettingsState).values({
+      id: "current",
+      utxoRef: "s#0",
+      pauseProtocol: true,
+      defaultSwapFeeBps: 30,
+      protocolFeeShareBps: 0,
+      composerFeeBps: 20,
+      loanOriginationFeeBps: 50,
+      treasuryCred: "t",
+      slot: 1,
+    });
+
+    await drizzle.db.insert(stakingPositions).values({
+      positionId: "pos-1",
+      vaultId: "vault-1",
+      ownerCred: "addr_test1_staker",
+      stakedAsset: "estuary_lp",
+      stakedAmount: "25000000",
+      stakedAtMs: 1_000_000,
+      lastClaimedAtMs: 1_000_000,
+      utxoRef: "pos#0",
+      status: "ACTIVE",
+      slot: 1,
+    });
+
+    const exited = await stakingCtrl.emergencyUnstake("pos-1");
+    expect(exited.status).toBe("EMERGENCY_UNSTAKED");
+
+    const engine = new ExecutionEngineService(drizzle, new DefaultDryRunExecutor());
+    const loansCtrl = new LoansController(drizzle, engine);
+    await drizzle.db.insert(p2pLoans).values({
+      loanId: "open-loan-cancel-paused",
+      utxoRef: "loan_open#0",
+      loanMode: "LpCollateral",
+      status: "OPEN",
+      borrowerCred: "addr_test1_borrower",
+      lenderCred: null,
+      collateralAsset: "estuary_lp",
+      collateralAmount: "25000000",
+      principalAsset: "usdm",
+      principalAmount: "10000000",
+      interestAmount: "500000",
+      durationMs: 86_400_000,
+      deadlineMs: null,
+      poolId: "estuary_pool_ada_usdm",
+      oracleNftUnit: "oracle_ada_usd",
+      liqThresholdBps: 8000,
+      liqBonusBps: 500,
+      farmVaultId: null,
+      lastClaimedAtMs: 0,
+      rawDatum: {},
+      slot: 1,
+    });
+    const cancelled = await loansCtrl.cancelLoan("open-loan-cancel-paused");
+    expect(cancelled.status).toBe("CANCELLED");
   });
 });

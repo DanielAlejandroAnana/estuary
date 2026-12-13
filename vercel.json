@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm --prefix packages/shared install --no-fund --no-audit && npm --prefix apps/web install --no-fund --no-audit",
+  "buildCommand": "npm --prefix packages/shared run build && npm --prefix apps/web run build",
+  "outputDirectory": "apps/web/dist",
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

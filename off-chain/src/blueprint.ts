@@ -22,6 +22,12 @@ export type EstuaryValidators = {
   lpMint: string;
   intentEscrow: string;
   intentNft: string;
+  loanEscrow: string;
+  loanThread: string;
+  estuaryToken: string;
+  stakingPosition: string;
+  stakeNft: string;
+  rewardTreasury: string;
 };
 
 export type SeedUtxo = {
@@ -74,6 +80,12 @@ export function getEstuaryValidators(blueprint: Blueprint): EstuaryValidators {
     lpMint: findValidator(blueprint, "lp_mint.mint"),
     intentEscrow: findValidator(blueprint, "intent_escrow.spend"),
     intentNft: findValidator(blueprint, "intent_nft.mint"),
+    loanEscrow: findValidator(blueprint, "loan_escrow.spend"),
+    loanThread: findValidator(blueprint, "loan_thread.mint"),
+    estuaryToken: findValidator(blueprint, "estuary_token.mint"),
+    stakingPosition: findValidator(blueprint, "staking_position.spend"),
+    stakeNft: findValidator(blueprint, "stake_nft.mint"),
+    rewardTreasury: findValidator(blueprint, "reward_treasury.spend"),
   };
 }
 

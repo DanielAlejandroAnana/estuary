@@ -17,8 +17,8 @@ use helpers.{
 }
 use protocol_settings
 use types.{
-  AssetClass, ada_asset, asset_lt, derive_thread_name, has_only_pool_assets,
-  is_ada, minted_exact, output_at, quantity_of,
+  AssetClass, PoolDatum, ada_asset, asset_lt, derive_thread_name,
+  has_only_pool_assets, minted_exact, net_reserve, output_at, quantity_of,
 }
 
 // Estuary Constant-Product AMM (CP-AMM) Validators — see `spec/pools-swaps.md`.
@@ -33,19 +33,6 @@ pub const lp_token_name: AssetName = "ESTUARY_LP"
 
 pub const bps_denom: Int = 10_000
 
-pub type PoolDatum {
-  pool_nft: AssetClass,
-  lp_policy: PolicyId,
-  asset_a: AssetClass,
-  asset_b: AssetClass,
-  /// Min-UTxO ADA reserved for ledger validity (excluded from R_a when asset_a == ADA).
-  reserved_ada: Int,
-  /// Total LP shares including permanently locked `minimum_liquidity = 1_000`.
-  total_lp_shares: Int,
-  /// Swap fee in basis points [1, 1000] (denom = 10_000).
-  fee_bps: Int,
-}
-
 pub type SwapDirection {
   AToB
   BToA
@@ -59,15 +46,6 @@ pub type PoolRedeemer {
 
 pub type PoolNftRedeemer {
   CreatePool { pool_out_ix: Int }
-}
-
-pub fn net_reserve(val: assets.Assets, asset: AssetClass, reserved_ada: Int) -> Int {
-  let raw = quantity_of(val, asset)
-  if is_ada(asset) {
-    raw - reserved_ada
-  } else {
-    raw
-  }
 }
 
 /// Pure constant-product invariant check without division (`P-I2`, `P-R4`):

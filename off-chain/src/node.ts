@@ -86,7 +86,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
 }
 
 export async function resolveNetwork(
-  env: EstuaryEnv,
+  env: Pick<EstuaryEnv, "network" | "provider">,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;

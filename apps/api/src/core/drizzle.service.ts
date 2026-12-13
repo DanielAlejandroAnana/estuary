@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -5,6 +9,30 @@ import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglit
 import pg from "pg";
 
 import * as schema from "./schema.js";
+
+const DEFI_APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+function readLocalDatabaseUrl(): string {
+  const localEnvPath = resolve(DEFI_APP_ROOT, ".env.local");
+  if (!existsSync(localEnvPath)) return "";
+  for (const rawLine of readFileSync(localEnvPath, "utf-8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (key !== "DATABASE_URL") continue;
+    let val = line.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    return val.trim();
+  }
+  return "";
+}
 
 export type EstuaryDb =
   | NodePgDatabase<typeof schema>
@@ -137,6 +165,57 @@ CREATE TABLE IF NOT EXISTS wallet_associations (
   connected_at TIMESTAMP NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS p2p_loans (
+  loan_id TEXT PRIMARY KEY,
+  utxo_ref TEXT NOT NULL,
+  loan_mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  borrower_cred TEXT NOT NULL,
+  lender_cred TEXT,
+  collateral_asset TEXT NOT NULL,
+  collateral_amount NUMERIC(38,0) NOT NULL,
+  principal_asset TEXT NOT NULL,
+  principal_amount NUMERIC(38,0) NOT NULL,
+  interest_amount NUMERIC(38,0) NOT NULL,
+  duration_ms BIGINT NOT NULL,
+  deadline_ms BIGINT,
+  pool_id TEXT,
+  oracle_nft_unit TEXT,
+  liq_threshold_bps INTEGER NOT NULL DEFAULT 8000,
+  liq_bonus_bps INTEGER NOT NULL DEFAULT 500,
+  farm_vault_id TEXT,
+  last_claimed_at_ms BIGINT NOT NULL DEFAULT 0,
+  raw_datum JSONB NOT NULL,
+  slot BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS farm_vaults (
+  vault_id TEXT PRIMARY KEY,
+  vault_nft TEXT NOT NULL,
+  pair_label TEXT NOT NULL,
+  staked_asset TEXT NOT NULL,
+  reward_asset TEXT NOT NULL,
+  reward_balance NUMERIC(38,0) NOT NULL,
+  rate_num NUMERIC(38,0) NOT NULL,
+  rate_denom NUMERIC(38,0) NOT NULL,
+  vesting_duration_ms BIGINT NOT NULL DEFAULT 0,
+  utxo_ref TEXT NOT NULL,
+  slot BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS staking_positions (
+  position_id TEXT PRIMARY KEY,
+  vault_id TEXT NOT NULL,
+  owner_cred TEXT NOT NULL,
+  staked_asset TEXT NOT NULL,
+  staked_amount NUMERIC(38,0) NOT NULL,
+  staked_at_ms BIGINT NOT NULL,
+  last_claimed_at_ms BIGINT NOT NULL,
+  utxo_ref TEXT NOT NULL,
+  status TEXT NOT NULL,
+  slot BIGINT NOT NULL
+);
 `;
 
 @Injectable()
@@ -151,15 +230,25 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
 
   async init(databaseUrl?: string): Promise<void> {
     if (this._db) return;
-    const url = (databaseUrl ?? process.env.DATABASE_URL ?? "").trim();
+    const isTestEnv =
+      process.env.VITEST === "true" ||
+      process.env.NODE_ENV === "test" ||
+      process.env.ESTUARY_OFFLINE_TEST === "1";
+    const url = (
+      databaseUrl !== undefined
+        ? databaseUrl
+        : process.env.DATABASE_URL || (isTestEnv ? "" : readLocalDatabaseUrl())
+    ).trim();
     if (url) {
       this.pgPool = new pg.Pool({ connectionString: url });
       await this.pgPool.query(BOOTSTRAP_SQL);
       this._db = drizzlePg(this.pgPool, { schema });
+      console.log("[DrizzleService] Connected to PostgreSQL");
     } else {
       this.pglite = new PGlite();
       await this.pglite.exec(BOOTSTRAP_SQL);
       this._db = drizzlePglite(this.pglite, { schema });
+      console.log("[DrizzleService] Using embedded PGlite");
     }
   }
 

@@ -33,5 +33,9 @@ pause: _install
 unpause: _install
     npx tsx src/cli.ts unpause
 
+# Send test ADA from the throwaway wallet (MNEMONIC) to <address> (e.g. your Lace Preprod address).
+send-ada address ada="100": _install
+    npx tsx src/cli.ts send-ada {{address}} {{ada}}
+
 clean:
     @rm -rf node_modules dist

@@ -81,10 +81,21 @@ export class ChainProviderService {
     return this.readConfig().mode;
   }
 
+  getProviderConfig(): {
+    mode: NetworkMode;
+    cardanoNetwork: string;
+    expectedNetworkId: 0 | 1;
+    baseUrl: string | null;
+  } {
+    return this.readConfig();
+  }
+
   async getNetworkStatus(): Promise<NetworkStatusDto> {
     const cfg = this.readConfig();
     const blueprintReady = existsSync(resolve(DEFI_APP_ROOT, "blueprint", "plutus.json"));
-    const settingsDeployed = existsSync(resolve(DEFI_APP_ROOT, "off-chain", "settings.json"));
+    const settingsDeployed =
+      existsSync(resolve(DEFI_APP_ROOT, "off-chain", "settings.json")) ||
+      Boolean(process.env.ESTUARY_SETTINGS_JSON?.trim());
 
     if (cfg.mode === "demo" || !cfg.baseUrl) {
       return {

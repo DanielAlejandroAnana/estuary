@@ -1,4 +1,5 @@
 import {
+  addWitnesses,
   applyParamsToScript,
   builtinByteString,
   type BuiltTx,
@@ -12,6 +13,7 @@ import {
   type NetworkInput,
   output,
   outputReference,
+  type Payer,
   referenceInput,
   resolveScriptHash,
   spend,
@@ -155,13 +157,21 @@ export function encodeOracleDatum(
 export type EstuaryIntentInput = {
   provider: EstuaryProvider;
   network: NetworkInput;
-  wallet: TxWallet;
+  wallet?: TxWallet;
   settings: SettingsRef;
 };
 
+/** Merge a CIP-30 witness set CBOR onto an unsigned transaction CBOR. */
+export async function assembleSignedTx(
+  unsignedTxCbor: string,
+  witnessSetCbor: string,
+): Promise<string> {
+  return addWitnesses(unsignedTxCbor, witnessSetCbor);
+}
+
 export class EstuaryIntentContract {
   private readonly provider: EstuaryProvider;
-  private readonly wallet: TxWallet;
+  private readonly wallet?: TxWallet;
   private readonly settings: SettingsRef;
   private readonly builder: TxBuilder;
   private readonly escrowCode: string;
@@ -213,7 +223,15 @@ export class EstuaryIntentContract {
     };
   }
 
-  async createIntent(params: {
+  private requireWallet(): TxWallet {
+    if (!this.wallet) {
+      throw new Error("EstuaryIntentContract requires a wallet or explicit payer");
+    }
+    return this.wallet;
+  }
+
+  async createIntentForPayer(params: {
+    payer: Payer;
     actionKind: ActionKind;
     inputAsset: AssetClass;
     inputAmount: bigint;
@@ -229,7 +247,7 @@ export class EstuaryIntentContract {
     const settingsUtxo = await findSettingsUtxo(this.provider, this.settings);
     if (!settingsUtxo) throw new Error("Settings UTxO not found");
 
-    const { utxos, changeAddress } = await this.builder.readPayer(this.wallet);
+    const { utxos, changeAddress } = await this.builder.readPayer(params.payer);
     const seed = utxos[0];
     if (!seed) throw new Error("No UTxOs found in wallet");
     const { pubKeyHash } = deserializeAddress(changeAddress);
@@ -284,19 +302,36 @@ export class EstuaryIntentContract {
         }),
         validity({ from: nowMs, until: validUntilMs }),
       ],
-      { payer: this.wallet },
+      { payer: params.payer },
     );
 
     return { built, scripts, datum, seedUtxo: { txHash: seed.txHash, outputIndex: seed.outputIndex } };
   }
 
-  /** Pause-exempt owner cancellation (`S-I3`, `A-I5`). */
-  async cancelIntent(params: {
+  async createIntent(params: {
+    actionKind: ActionKind;
+    inputAsset: AssetClass;
+    inputAmount: bigint;
+    targetAsset: AssetClass;
+    minOutputAmount: bigint;
+    trigger: TriggerCondition;
+    maxSolverFeeLovelace?: bigint;
+    protocolFeeBps?: number;
+    ttlMs?: number;
+    recipientAddress?: string;
+    now?: number;
+  }): Promise<{ built: BuiltTx; scripts: IntentScripts; datum: IntentDatumInput; seedUtxo: SeedUtxo }> {
+    return this.createIntentForPayer({ ...params, payer: this.requireWallet() });
+  }
+
+  /** Pause-exempt owner cancellation for any non-custodial payer (`S-I3`, `A-I5`). */
+  async cancelIntentForPayer(params: {
+    payer: Payer;
     intentUtxo: UTxO;
     seedUtxo: SeedUtxo;
   }): Promise<BuiltTx> {
     const scripts = this.getIntentScripts(params.seedUtxo);
-    const { changeAddress } = await this.builder.readPayer(this.wallet);
+    const { changeAddress } = await this.builder.readPayer(params.payer);
     const { pubKeyHash } = deserializeAddress(changeAddress);
 
     return this.builder.build(
@@ -314,8 +349,16 @@ export class EstuaryIntentContract {
         }),
         ...(pubKeyHash ? [guard.pubKey({ keyHash: pubKeyHash })] : []),
       ],
-      { payer: this.wallet },
+      { payer: params.payer },
     );
+  }
+
+  /** Pause-exempt owner cancellation (`S-I3`, `A-I5`). */
+  async cancelIntent(params: {
+    intentUtxo: UTxO;
+    seedUtxo: SeedUtxo;
+  }): Promise<BuiltTx> {
+    return this.cancelIntentForPayer({ ...params, payer: this.requireWallet() });
   }
 
   /**
@@ -405,6 +448,6 @@ export class EstuaryIntentContract {
       validity({ from: nowMs, until: validUntilMs }),
     ];
 
-    return this.builder.build(parts, { payer: this.wallet });
+    return this.builder.build(parts, { payer: this.requireWallet() });
   }
 }

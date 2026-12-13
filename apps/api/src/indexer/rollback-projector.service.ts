@@ -5,10 +5,12 @@ import { DrizzleService } from "../core/drizzle.service.js";
 import {
   dexPoolSnapshots,
   indexerCheckpoints,
+  p2pLoans,
   pendingTxs,
   protocolSettingsState,
   smartIntents,
   solverPnlLedger,
+  stakingPositions,
   utxoEvents,
 } from "../core/schema.js";
 
@@ -120,6 +122,8 @@ export class RollbackProjectorService {
       await tx.delete(dexPoolSnapshots).where(gt(dexPoolSnapshots.slot, rollbackSlot));
       await tx.delete(smartIntents).where(gt(smartIntents.slot, rollbackSlot));
       await tx.delete(solverPnlLedger).where(gt(solverPnlLedger.slot, rollbackSlot));
+      await tx.delete(p2pLoans).where(gt(p2pLoans.slot, rollbackSlot));
+      await tx.delete(stakingPositions).where(gt(stakingPositions.slot, rollbackSlot));
 
       await tx
         .update(pendingTxs)

@@ -3,10 +3,13 @@ import { randomUUID } from "node:crypto";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   type ArbOpportunity,
+  calcLoanHealthFactorBps,
+  calcLpCollateralValue,
   detectCrossDexArbitrage,
   type DexPoolSnapshot,
   type EngineStatusDto,
   findBestMultiDexRoute,
+  isqrt,
   type RoutePlan,
   type TriggerConditionDto,
 } from "@estuary/shared";
@@ -16,6 +19,7 @@ import { DrizzleService } from "../../core/drizzle.service.js";
 import {
   dexPoolSnapshots,
   executionJobs,
+  p2pLoans,
   protocolSettingsState,
   smartIntents,
   solverPnlLedger,
@@ -100,6 +104,59 @@ export class ExecutionEngineService {
 
   upsertOracle(snapshot: OraclePriceSnapshot): void {
     this.oracles.set(snapshot.oracleNftUnit, snapshot);
+  }
+
+  getOracle(oracleNftUnit: string): OraclePriceSnapshot | undefined {
+    return this.oracles.get(oracleNftUnit);
+  }
+
+  /** Evaluates `#3` LP-Token collateral loan health against underlying pool + fresh oracle (`L-I5`). */
+  async evaluateLpLoanHealth(nowMs = Date.now()) {
+    const activeLoans = await this.drizzle.db
+      .select()
+      .from(p2pLoans)
+      .where(eq(p2pLoans.status, "ACTIVE"));
+    const pools = await this.loadPools();
+
+    return activeLoans
+      .filter((l) => l.loanMode === "LpCollateral")
+      .map((l) => {
+        const pool = pools.find((p) => p.poolId === l.poolId) ?? pools[0];
+        const oracle = this.oracles.get(l.oracleNftUnit ?? "oracle_ada_usd");
+        if (!pool || !oracle || nowMs > oracle.validUntilMs) {
+          return {
+            loanId: l.loanId,
+            utxoRef: l.utxoRef,
+            poolId: l.poolId,
+            healthFactorBps: null as number | null,
+            underwater: false,
+            collateralValue: "0",
+            debtValue: (BigInt(l.principalAmount) + BigInt(l.interestAmount)).toString(),
+          };
+        }
+        const totalLp = isqrt(pool.reserveA * pool.reserveB);
+        const colScaled = calcLpCollateralValue(
+          BigInt(l.collateralAmount),
+          totalLp,
+          pool.reserveA,
+          pool.reserveB,
+          oracle.priceNum,
+          oracle.priceDenom,
+        );
+        const debtTotal = BigInt(l.principalAmount) + BigInt(l.interestAmount);
+        const debtScaled = debtTotal * oracle.priceDenom;
+        const hfBps = calcLoanHealthFactorBps(colScaled, debtScaled, BigInt(l.liqThresholdBps));
+        return {
+          loanId: l.loanId,
+          utxoRef: l.utxoRef,
+          poolId: pool.poolId,
+          healthFactorBps: Number(hfBps),
+          underwater: hfBps < 10_000n,
+          collateralValue: (colScaled / oracle.priceDenom).toString(),
+          debtValue: debtTotal.toString(),
+          liqBonusBps: l.liqBonusBps,
+        };
+      });
   }
 
   async loadPools(): Promise<DexPoolSnapshot[]> {
@@ -217,22 +274,42 @@ export class ExecutionEngineService {
     haltedReason?: string;
     executedIntents: string[];
     executedArbs: string[];
+    executedLiquidations: string[];
     failedJobs: string[];
   }> {
     const status = await this.getStatus();
     if (status.pausedBySettings) {
-      return { haltedReason: "SETTINGS_PAUSED", executedIntents: [], executedArbs: [], failedJobs: [] };
+      return {
+        haltedReason: "SETTINGS_PAUSED",
+        executedIntents: [],
+        executedArbs: [],
+        executedLiquidations: [],
+        failedJobs: [],
+      };
     }
     if (status.operatorKillSwitch) {
-      return { haltedReason: "OPERATOR_KILL_SWITCH", executedIntents: [], executedArbs: [], failedJobs: [] };
+      return {
+        haltedReason: "OPERATOR_KILL_SWITCH",
+        executedIntents: [],
+        executedArbs: [],
+        executedLiquidations: [],
+        failedJobs: [],
+      };
     }
     if (status.circuitBreakerTripped) {
-      return { haltedReason: "CIRCUIT_BREAKER_TRIPPED", executedIntents: [], executedArbs: [], failedJobs: [] };
+      return {
+        haltedReason: "CIRCUIT_BREAKER_TRIPPED",
+        executedIntents: [],
+        executedArbs: [],
+        executedLiquidations: [],
+        failedJobs: [],
+      };
     }
 
     const pools = await this.loadPools();
     const executedIntents: string[] = [];
     const executedArbs: string[] = [];
+    const executedLiquidations: string[] = [];
     const failedJobs: string[] = [];
 
     // 1. Evaluate OPEN Strategy #2 intents
@@ -355,7 +432,55 @@ export class ExecutionEngineService {
       }
     }
 
-    return { executedIntents, executedArbs, failedJobs };
+    // 3. Scan Active #3 LP-Collateral loans for underwater liquidation + DEX LP unwind (`E-C3`, `L-I5`)
+    const loanHealths = await this.evaluateLpLoanHealth(nowMs);
+    for (const lh of loanHealths) {
+      if (this.consecutiveFailures >= this.config.maxConsecutiveFailures) break;
+      if (!lh.underwater) continue;
+
+      const grossBonus = (BigInt(lh.collateralValue) * BigInt(lh.liqBonusBps ?? 500)) / 10_000n;
+      const leased = await this.tryAcquireLease("LIQUIDATION", lh.utxoRef, grossBonus);
+      if (!leased) continue;
+
+      const res = await this.executor.evaluateAndSubmit({
+        jobId: leased,
+        jobType: "LIQUIDATION",
+        targetRef: lh.utxoRef,
+        capitalLovelace: BigInt(lh.debtValue),
+      });
+
+      if (res.ok) {
+        this.consecutiveFailures = 0;
+        await this.drizzle.db
+          .update(executionJobs)
+          .set({ status: "CONFIRMED", txHash: res.txHash })
+          .where(eq(executionJobs.jobId, leased));
+        await this.drizzle.db
+          .update(p2pLoans)
+          .set({ status: "LIQUIDATED", slot: currentSlot })
+          .where(eq(p2pLoans.loanId, lh.loanId));
+        const net = grossBonus - res.feesPaidLovelace;
+        await this.drizzle.db.insert(solverPnlLedger).values({
+          jobId: leased,
+          txHash: res.txHash,
+          strategy: "LIQUIDATION",
+          grossRevenueLovelace: grossBonus.toString(),
+          txAndBatcherFeesLovelace: res.feesPaidLovelace.toString(),
+          netPnlLovelace: net.toString(),
+          slot: currentSlot,
+        });
+        executedLiquidations.push(lh.loanId);
+      } else {
+        this.consecutiveFailures += 1;
+        await this.drizzle.db
+          .update(executionJobs)
+          .set({ status: "FAILED", errorCode: res.errorCode })
+          .where(eq(executionJobs.jobId, leased));
+        failedJobs.push(leased);
+      }
+    }
+
+    return { executedIntents, executedArbs, executedLiquidations, failedJobs };
   }
 
   /** Single-flight job lease (`E-I4`): prevents concurrent workers targeting the same UTxO. */

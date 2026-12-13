@@ -242,6 +242,18 @@ export async function launchSettings(
   return { built, deployment, initialParams };
 }
 
+export async function fetchSettingsOnChain(
+  provider: EstuaryProvider,
+  deployment: SettingsDeployment,
+  networkId: number,
+): Promise<{ utxo: UTxO; state: SettingsState; ref: SettingsRef } | null> {
+  const ref = settingsRefFor(deployment, networkId);
+  const utxo = await findSettingsUtxo(provider, ref);
+  if (!utxo || !utxo.output.plutusData) return null;
+  const { state } = decodeSettings(utxo.output.plutusData);
+  return { utxo, state, ref };
+}
+
 export class ProtocolSettings {
   readonly ref: SettingsRef;
   private readonly input: SettingsInput;

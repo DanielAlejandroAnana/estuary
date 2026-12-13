@@ -150,3 +150,56 @@ export const walletAssociations = pgTable("wallet_associations", {
   connectedAt: timestamp("connected_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+// Phase 2: Strategy #3 LP-Token Collateral Loans + Integrated Option B2 ESTUARY Farm
+
+export const p2pLoans = pgTable("p2p_loans", {
+  loanId: text("loan_id").primaryKey(),
+  utxoRef: text("utxo_ref").notNull(),
+  loanMode: text("loan_mode").notNull(), // FixedTermP2P | LpCollateral
+  status: text("status").notNull(), // OPEN | ACTIVE | REPAID | CANCELLED | LIQUIDATED
+  borrowerCred: text("borrower_cred").notNull(),
+  lenderCred: text("lender_cred"),
+  collateralAsset: text("collateral_asset").notNull(),
+  collateralAmount: numeric("collateral_amount", { precision: 38, scale: 0 }).notNull(),
+  principalAsset: text("principal_asset").notNull(),
+  principalAmount: numeric("principal_amount", { precision: 38, scale: 0 }).notNull(),
+  interestAmount: numeric("interest_amount", { precision: 38, scale: 0 }).notNull(),
+  durationMs: bigint("duration_ms", { mode: "number" }).notNull(),
+  deadlineMs: bigint("deadline_ms", { mode: "number" }),
+  poolId: text("pool_id"),
+  oracleNftUnit: text("oracle_nft_unit"),
+  liqThresholdBps: integer("liq_threshold_bps").default(8000).notNull(),
+  liqBonusBps: integer("liq_bonus_bps").default(500).notNull(),
+  farmVaultId: text("farm_vault_id"),
+  lastClaimedAtMs: bigint("last_claimed_at_ms", { mode: "number" }).default(0).notNull(),
+  rawDatum: jsonb("raw_datum").notNull(),
+  slot: bigint("slot", { mode: "number" }).notNull(),
+});
+
+export const farmVaults = pgTable("farm_vaults", {
+  vaultId: text("vault_id").primaryKey(),
+  vaultNft: text("vault_nft").notNull(),
+  pairLabel: text("pair_label").notNull(),
+  stakedAsset: text("staked_asset").notNull(),
+  rewardAsset: text("reward_asset").notNull(),
+  rewardBalance: numeric("reward_balance", { precision: 38, scale: 0 }).notNull(),
+  rateNum: numeric("rate_num", { precision: 38, scale: 0 }).notNull(),
+  rateDenom: numeric("rate_denom", { precision: 38, scale: 0 }).notNull(),
+  vestingDurationMs: bigint("vesting_duration_ms", { mode: "number" }).default(0).notNull(),
+  utxoRef: text("utxo_ref").notNull(),
+  slot: bigint("slot", { mode: "number" }).notNull(),
+});
+
+export const stakingPositions = pgTable("staking_positions", {
+  positionId: text("position_id").primaryKey(),
+  vaultId: text("vault_id").notNull(),
+  ownerCred: text("owner_cred").notNull(),
+  stakedAsset: text("staked_asset").notNull(),
+  stakedAmount: numeric("staked_amount", { precision: 38, scale: 0 }).notNull(),
+  stakedAtMs: bigint("staked_at_ms", { mode: "number" }).notNull(),
+  lastClaimedAtMs: bigint("last_claimed_at_ms", { mode: "number" }).notNull(),
+  utxoRef: text("utxo_ref").notNull(),
+  status: text("status").notNull(), // ACTIVE | UNSTAKED | EMERGENCY_UNSTAKED
+  slot: bigint("slot", { mode: "number" }).notNull(),
+});

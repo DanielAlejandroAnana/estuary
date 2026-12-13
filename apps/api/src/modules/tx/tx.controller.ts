@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Inject, NotFoundException, Param, Post, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Inject, NotFoundException, Param, Post, UseInterceptors } from "@nestjs/common";
 import { ApiHeader, ApiTags } from "@nestjs/swagger";
 import { eq } from "drizzle-orm";
 
+import { CardanoTxService } from "../../core/cardano-tx.service.js";
 import { ChainProviderService } from "../../core/chain-provider.service.js";
 import { DrizzleService } from "../../core/drizzle.service.js";
 import { IdempotencyInterceptor } from "../../core/idempotency.interceptor.js";
@@ -13,6 +14,7 @@ export class TxController {
   constructor(
     @Inject(DrizzleService) private readonly drizzle: DrizzleService,
     @Inject(ChainProviderService) private readonly chainProvider: ChainProviderService,
+    @Inject(CardanoTxService) private readonly cardanoTx: CardanoTxService,
   ) {}
 
   @Post("submit")
@@ -22,15 +24,32 @@ export class TxController {
     @Body()
     body: {
       txHash: string;
-      signedCbor: string;
+      signedCbor?: string;
+      unsignedCbor?: string;
+      witnessSetCbor?: string;
       walletAddress?: string;
       alreadySubmitted?: boolean;
     },
   ) {
+    let fullSignedCbor = body.signedCbor ?? "";
+    if (!fullSignedCbor && body.unsignedCbor && body.witnessSetCbor) {
+      try {
+        fullSignedCbor = await this.cardanoTx.assembleTx(
+          body.unsignedCbor,
+          body.witnessSetCbor,
+        );
+      } catch (err) {
+        throw new BadRequestException({
+          code: "WITNESS_ASSEMBLY_FAILED",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
     let submittedOnChain = Boolean(body.alreadySubmitted);
     let submitError: string | undefined;
-    if (!body.alreadySubmitted && body.signedCbor && this.chainProvider.getMode() !== "demo") {
-      const chainRes = await this.chainProvider.submitSignedTx(body.signedCbor);
+    if (!body.alreadySubmitted && fullSignedCbor && this.chainProvider.getMode() !== "demo") {
+      const chainRes = await this.chainProvider.submitSignedTx(fullSignedCbor);
       submittedOnChain = chainRes.submittedOnChain;
       submitError = chainRes.error;
     }
@@ -52,14 +71,21 @@ export class TxController {
         walletAddress: body.walletAddress ?? "unknown",
         status: "SUBMITTED",
         expiresAtSlot: Math.floor(Date.now() / 1000) + 180,
-        metadata: { cborBytes: body.signedCbor.length / 2 },
+        metadata: { cborBytes: fullSignedCbor.length / 2 },
       });
     }
+
+    const cfg = this.chainProvider.getProviderConfig();
+    const explorerUrl =
+      submittedOnChain && cfg.cardanoNetwork === "preprod"
+        ? `https://preprod.cardanoscan.io/transaction/${body.txHash}`
+        : undefined;
 
     return {
       txHash: body.txHash,
       status: "SUBMITTED",
       submittedOnChain,
+      ...(explorerUrl ? { explorerUrl } : {}),
       ...(submitError ? { submitError } : {}),
     };
   }
