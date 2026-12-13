@@ -5,7 +5,12 @@ import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 
 import { AppModule } from "./app.module.js";
 import { DrizzleService } from "./core/drizzle.service.js";
-import { dexPoolSnapshots, protocolSettingsState } from "./core/schema.js";
+import {
+  dexPoolSnapshots,
+  farmVaults,
+  p2pLoans,
+  protocolSettingsState,
+} from "./core/schema.js";
 import { ExecutionEngineService } from "./modules/engine/execution-engine.service.js";
 
 async function seedDemoStateIfEmpty(drizzle: DrizzleService, engine: ExecutionEngineService) {
@@ -76,6 +81,68 @@ async function seedDemoStateIfEmpty(drizzle: DrizzleService, engine: ExecutionEn
     priceDenom: 100n,
     validUntilMs: Date.now() + 86_400_000,
   });
+
+  // Phase 2: Seed 2 ESTUARY incentive farm vaults (immediate + 14-day linear_vesting)
+  // and 1 active #3 LP-collateral loan enrolled in Option B2 direct farming.
+  const seededAt = Date.now() - 3_600_000;
+  await drizzle.db
+    .insert(farmVaults)
+    .values([
+      {
+        vaultId: "vault-ada-usdm-immediate",
+        vaultNft: "vault_nft_ada_usdm",
+        pairLabel: "ADA / USDM LP Farm",
+        stakedAsset: "estuary_lp_ada_usdm",
+        rewardAsset: "estuary_token",
+        rewardBalance: "500000000000",
+        rateNum: "1",
+        rateDenom: "1000000000",
+        vestingDurationMs: 0,
+        utxoRef: "vault_ada_usdm#0",
+        slot: 1,
+      },
+      {
+        vaultId: "vault-ada-djed-vested",
+        vaultNft: "vault_nft_ada_djed",
+        pairLabel: "ADA / DJED LP Farm (14d Vesting)",
+        stakedAsset: "estuary_lp_ada_djed",
+        rewardAsset: "estuary_token",
+        rewardBalance: "250000000000",
+        rateNum: "2",
+        rateDenom: "1000000000",
+        vestingDurationMs: 14 * 86_400_000,
+        utxoRef: "vault_ada_djed#0",
+        slot: 1,
+      },
+    ])
+    .onConflictDoNothing();
+
+  await drizzle.db
+    .insert(p2pLoans)
+    .values({
+      loanId: "demo-lp-loan-b2",
+      utxoRef: "demo_lp_loan#0",
+      loanMode: "LpCollateral",
+      status: "ACTIVE",
+      borrowerCred: "addr_test1_demo_borrower",
+      lenderCred: "addr_test1_demo_lender",
+      collateralAsset: "estuary_lp_ada_usdm",
+      collateralAmount: "50000000000",
+      principalAsset: "usdm",
+      principalAmount: "15000000000",
+      interestAmount: "750000000",
+      durationMs: 7 * 86_400_000,
+      deadlineMs: Date.now() + 6 * 86_400_000,
+      poolId: "estuary_pool_ada_usdm",
+      oracleNftUnit: "oracle_ada_usd",
+      liqThresholdBps: 8000,
+      liqBonusBps: 500,
+      farmVaultId: "vault-ada-usdm-immediate",
+      lastClaimedAtMs: seededAt,
+      rawDatum: { loanMode: "LpCollateral", farmVaultId: "vault-ada-usdm-immediate" },
+      slot: 1,
+    })
+    .onConflictDoNothing();
 }
 
 async function bootstrap() {
@@ -84,8 +151,10 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle("Estuary DeFi API")
-    .setDescription("Phase 1 Modular Monolith: Strategy #2 Smart Actions + Strategy #8 Execution Engine + Pools")
-    .setVersion("0.1.0")
+    .setDescription(
+      "Phase 1 & 2 Modular Monolith: Strategy #2 Smart Actions + Strategy #3 LP Loans + Integrated B2 Farm + Strategy #8 Execution Engine",
+    )
+    .setVersion("0.2.0")
     .build();
   const doc = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup("api/docs", app, doc);

@@ -5,6 +5,9 @@ import {
   ADA_ASSET,
   assetLt,
   calcDepositLpShares,
+  calcFarmReward,
+  calcLoanHealthFactorBps,
+  calcLpCollateralValue,
   calcWithdrawAmounts,
   cip30HexToBech32,
   decodeCip30BalanceLovelace,
@@ -130,5 +133,17 @@ describe("@estuary/shared exact BigInt DeFi math", () => {
 
     assert.equal(decodeCip30BalanceLovelace("1a00989680"), 10_000_000n);
     assert.equal(decodeCip30BalanceLovelace("821b00000002540be400a0"), 10_000_000_000n);
+  });
+
+  it("matches Aiken loan.ak LP collateral valuation, health factor, and staking.ak farm reward math", () => {
+    const colVal = calcLpCollateralValue(50_000_000n, 100_000_000n, 100_000_000n, 100_000_000n, 40n, 100n);
+    assert.equal(colVal, 7_000_000_000n);
+    const hf = calcLoanHealthFactorBps(colVal, 66_000_000n * 100n, 8_000n);
+    assert.ok(hf < 10_000n);
+
+    const healthyCol = calcLpCollateralValue(50_000_000n, 100_000_000n, 100_000_000n, 100_000_000n, 100n, 100n);
+    assert.ok(calcLoanHealthFactorBps(healthyCol, 66_000_000n * 100n, 8_000n) >= 10_000n);
+
+    assert.equal(calcFarmReward(100_000_000n, 100_000n, 1n, 1_000_000n), 10_000_000n);
   });
 });

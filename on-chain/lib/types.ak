@@ -17,6 +17,29 @@ pub type AssetClass {
   asset_name: AssetName,
 }
 
+/// CP-AMM Pool Datum shared between `pool.ak` and `loan.ak` (`#3` LP valuation).
+pub type PoolDatum {
+  pool_nft: AssetClass,
+  lp_policy: PolicyId,
+  asset_a: AssetClass,
+  asset_b: AssetClass,
+  /// Min-UTxO ADA reserved for ledger validity (excluded from R_a when asset_a == ADA).
+  reserved_ada: Int,
+  /// Total LP shares including permanently locked `minimum_liquidity = 1_000`.
+  total_lp_shares: Int,
+  /// Swap fee in basis points [1, 1000] (denom = 10_000).
+  fee_bps: Int,
+}
+
+pub fn net_reserve(val: Assets, asset: AssetClass, reserved_ada: Int) -> Int {
+  let raw = quantity_of(val, asset)
+  if is_ada(asset) {
+    raw - reserved_ada
+  } else {
+    raw
+  }
+}
+
 /// Read-only CIP-31 oracle price feed datum (`price = price_num / price_denom`).
 pub type OracleDatum {
   price_num: Int,
@@ -82,6 +105,12 @@ pub fn output_at(outputs: List<Output>, ix: Int) -> Output {
 /// Indexed lookup in `tx.reference_inputs`. Halts if `ix` is out of bounds.
 pub fn ref_input_at(ref_inputs: List<Input>, ix: Int) -> Input {
   expect Some(inp) = list.at(ref_inputs, ix)
+  inp
+}
+
+/// Indexed lookup in `tx.inputs`. Halts if `ix` is out of bounds.
+pub fn input_at(inputs: List<Input>, ix: Int) -> Input {
+  expect Some(inp) = list.at(inputs, ix)
   inp
 }
 

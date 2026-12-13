@@ -137,6 +137,57 @@ CREATE TABLE IF NOT EXISTS wallet_associations (
   connected_at TIMESTAMP NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS p2p_loans (
+  loan_id TEXT PRIMARY KEY,
+  utxo_ref TEXT NOT NULL,
+  loan_mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  borrower_cred TEXT NOT NULL,
+  lender_cred TEXT,
+  collateral_asset TEXT NOT NULL,
+  collateral_amount NUMERIC(38,0) NOT NULL,
+  principal_asset TEXT NOT NULL,
+  principal_amount NUMERIC(38,0) NOT NULL,
+  interest_amount NUMERIC(38,0) NOT NULL,
+  duration_ms BIGINT NOT NULL,
+  deadline_ms BIGINT,
+  pool_id TEXT,
+  oracle_nft_unit TEXT,
+  liq_threshold_bps INTEGER NOT NULL DEFAULT 8000,
+  liq_bonus_bps INTEGER NOT NULL DEFAULT 500,
+  farm_vault_id TEXT,
+  last_claimed_at_ms BIGINT NOT NULL DEFAULT 0,
+  raw_datum JSONB NOT NULL,
+  slot BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS farm_vaults (
+  vault_id TEXT PRIMARY KEY,
+  vault_nft TEXT NOT NULL,
+  pair_label TEXT NOT NULL,
+  staked_asset TEXT NOT NULL,
+  reward_asset TEXT NOT NULL,
+  reward_balance NUMERIC(38,0) NOT NULL,
+  rate_num NUMERIC(38,0) NOT NULL,
+  rate_denom NUMERIC(38,0) NOT NULL,
+  vesting_duration_ms BIGINT NOT NULL DEFAULT 0,
+  utxo_ref TEXT NOT NULL,
+  slot BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS staking_positions (
+  position_id TEXT PRIMARY KEY,
+  vault_id TEXT NOT NULL,
+  owner_cred TEXT NOT NULL,
+  staked_asset TEXT NOT NULL,
+  staked_amount NUMERIC(38,0) NOT NULL,
+  staked_at_ms BIGINT NOT NULL,
+  last_claimed_at_ms BIGINT NOT NULL,
+  utxo_ref TEXT NOT NULL,
+  status TEXT NOT NULL,
+  slot BIGINT NOT NULL
+);
 `;
 
 @Injectable()

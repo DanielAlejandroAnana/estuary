@@ -22,7 +22,8 @@ This directory holds the **human-readable specifications** for **Estuary** (`htt
 | [`smart-actions.md`](smart-actions.md) | **Phase 1 (Strategy #2)**: Non-custodial single-signature `IntentEscrow` composer for collateral swaps, auto stop-loss/repay, refinancing, and multi-DEX swap intents | `A-*` |
 | [`execution-engine.md`](execution-engine.md) | **Phase 1 (Strategy #8)**: Off-chain Multi-DEX Router, Intent Solver, Loan Health Monitor, Liquidation & Cross-DEX Arbitrage Engine | `E-*` |
 | [`pools-swaps.md`](pools-swaps.md) | Constant-product AMM liquidity pools & swaps (Phase 1 base liquidity + local Devnet routing/arb target) + Phase 4 P2P distributed limit-order swap extension | `P-*` |
-| [`p2p-loans.md`](p2p-loans.md) | Fixed-term collateralized P2P loan escrow + **Phase 2 (Strategy #3)** LP-Token Collateral Lending with `#8` automated DEX unwrap liquidation | `L-*` |
-| [`staking.md`](staking.md) | Dual-layer staking: Native ADA liquid delegation + LP/Token Staking Vault (with optional `linear_vesting` reward lockups) | `K-*` |
+| [`p2p-loans.md`](p2p-loans.md) | Fixed-term P2P loans + **Phase 2 (Strategy #3)** LP-Token Collateral Lending with `#8` automated DEX unwrap liquidation & Option B2 direct farm rewards | `L-*` |
+| [`staking.md`](staking.md) | Dual-layer staking + **Phase 2 Integrated B2 Farm**: Native ADA liquid delegation, `ESTUARY` incentive token farm (`RewardTreasury` serving both standalone stakers & active `#3` LP borrowers), and optional `linear_vesting` lockups | `K-*` |
 | [`qa-test-flows.md`](qa-test-flows.md) | Glossary-grounded QA test case flows, Mermaid QA flowcharts, traceable `QA-*` test suites, and automation command matrix | `QA-*` |
+| [`security-checklist.md`](security-checklist.md) | Phase 3 Cardano security hardening audit (on-chain Plutus v3, API/Engine caps, Lace CIP-30 safety, and pre-production checklist) | `SEC-*` |
 | [`giftcard.md`](giftcard.md) | Original `cardano-init` worked example (retained as reference until replaced in Phase 1) | — |

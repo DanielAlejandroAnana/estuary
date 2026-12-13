@@ -19,6 +19,7 @@
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/swagger": "^11.0.0",
     "drizzle-orm": "^0.38.3",
+    "estuary-off-chain": "file:../../off-chain",
     "pg": "^8.13.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"

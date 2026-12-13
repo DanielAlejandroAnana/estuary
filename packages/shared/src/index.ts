@@ -461,6 +461,9 @@ export type BuildTxResponseDto = {
   feeLovelace: string;
   expiresAtSlot: number;
   stale?: boolean;
+  mode?: "cardano" | "demo";
+  modeReason?: string;
+  intentId?: string;
 };
 
 export * from "./cip30.js";
@@ -474,4 +477,101 @@ export type EngineStatusDto = {
   trackedPools: number;
   openIntents: number;
   totalNetPnlLovelace: string;
+};
+
+// ------------------ PHASE 2: #3 LP-TOKEN LENDING & INTEGRATED B2 FARM MATH ------------------
+
+/**
+ * Exact integer LP collateral value scaled by `priceDenom`, matching `loan.ak` (`L-I5`):
+ * `lp_a = lpAmount * reserveA / totalLpShares`, `lp_b = lpAmount * reserveB / totalLpShares`,
+ * `collateralValScaled = lp_a * priceNum + lp_b * priceDenom`.
+ */
+export function calcLpCollateralValue(
+  lpAmount: bigint,
+  totalLpShares: bigint,
+  reserveA: bigint,
+  reserveB: bigint,
+  priceNum: bigint,
+  priceDenom: bigint,
+): bigint {
+  if (lpAmount <= 0n || totalLpShares <= 0n || priceDenom <= 0n) return 0n;
+  const lpA = (lpAmount * reserveA) / totalLpShares;
+  const lpB = (lpAmount * reserveB) / totalLpShares;
+  return lpA * priceNum + lpB * priceDenom;
+}
+
+/**
+ * Health factor in basis points (`10_000n` == 1.00). Strictly below `10_000n` means
+ * `debtValScaled * 10_000n > collateralValScaled * liqThresholdBps` (liquidatable).
+ */
+export function calcLoanHealthFactorBps(
+  collateralValScaled: bigint,
+  debtValScaled: bigint,
+  liqThresholdBps: bigint,
+): bigint {
+  if (debtValScaled <= 0n) return 999_999n;
+  return (collateralValScaled * liqThresholdBps) / debtValScaled;
+}
+
+/** Exact integer farm reward accrual matching `staking.ak` (`K-I2`, `K-R3`). */
+export function calcFarmReward(
+  stakedAmount: bigint,
+  elapsedMs: bigint,
+  rateNum: bigint,
+  rateDenom: bigint,
+): bigint {
+  if (stakedAmount <= 0n || elapsedMs <= 0n || rateNum <= 0n || rateDenom <= 0n) return 0n;
+  return (stakedAmount * elapsedMs * rateNum) / rateDenom;
+}
+
+export type LoanModeDto = "FixedTermP2P" | "LpCollateral";
+
+export type LoanDto = {
+  loanId: string;
+  utxoRef: string;
+  loanMode: LoanModeDto;
+  status: "OPEN" | "ACTIVE" | "REPAID" | "CANCELLED" | "LIQUIDATED";
+  borrowerCred: string;
+  lenderCred: string | null;
+  collateralAsset: string;
+  collateralAmount: string;
+  principalAsset: string;
+  principalAmount: string;
+  interestAmount: string;
+  durationMs: number;
+  deadlineMs: number | null;
+  poolId: string | null;
+  farmVaultId: string | null;
+  lastClaimedAtMs: number;
+  healthFactorBps: number | null;
+  claimableEstuaryReward: string;
+  slot: number;
+};
+
+export type FarmVaultDto = {
+  vaultId: string;
+  vaultNft: string;
+  pairLabel: string;
+  stakedAsset: string;
+  rewardAsset: string;
+  rewardBalance: string;
+  rateNum: string;
+  rateDenom: string;
+  vestingDurationMs: number;
+  utxoRef: string;
+  slot: number;
+};
+
+export type StakePositionDto = {
+  positionId: string;
+  vaultId: string;
+  ownerCred: string;
+  stakedAsset: string;
+  stakedAmount: string;
+  stakedAtMs: number;
+  lastClaimedAtMs: number;
+  claimableEstuaryReward: string;
+  utxoRef: string;
+  status: "ACTIVE" | "UNSTAKED" | "EMERGENCY_UNSTAKED";
+  slot: number;
 };

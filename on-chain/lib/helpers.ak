@@ -33,6 +33,58 @@ pub const test_token_policy: PolicyId =
 pub const test_oracle_policy: PolicyId =
   #"88888888888888888888888888888888888888888888888888888888"
 
+pub const test_loan_script_hash: PolicyId =
+  #"99999999999999999999999999999999999999999999999999999999"
+
+pub const test_loan_thread_policy: PolicyId =
+  #"12121212121212121212121212121212121212121212121212121212"
+
+pub const test_stake_script_hash: PolicyId =
+  #"13131313131313131313131313131313131313131313131313131313"
+
+pub const test_stake_policy: PolicyId =
+  #"14141414141414141414141414141414141414141414141414141414"
+
+pub const test_treasury_script_hash: PolicyId =
+  #"15151515151515151515151515151515151515151515151515151515"
+
+pub const test_vesting_script_hash: PolicyId =
+  #"16161616161616161616161616161616161616161616161616161616"
+
+pub const test_estuary_policy: PolicyId =
+  #"17171717171717171717171717171717171717171717171717171717"
+
+pub const test_vault_nft_policy: PolicyId =
+  #"18181818181818181818181818181818181818181818181818181818"
+
+pub const test_lender_vkh =
+  #"dddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+pub const test_operator_vkh =
+  #"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+pub fn test_lender_cred() -> Credential {
+  VerificationKey(test_lender_vkh)
+}
+
+pub fn test_lender_addr() -> Address {
+  address.from_verification_key(test_lender_vkh)
+}
+
+pub fn test_operator_cred() -> Credential {
+  VerificationKey(test_operator_vkh)
+}
+
+pub fn test_operator_addr() -> Address {
+  address.from_verification_key(test_operator_vkh)
+}
+
+pub const test_estuary_asset: AssetClass =
+  AssetClass { policy_id: test_estuary_policy, asset_name: "ESTUARY" }
+
+pub const test_vault_nft: AssetClass =
+  AssetClass { policy_id: test_vault_nft_policy, asset_name: "VAULT_1" }
+
 pub const test_owner_vkh =
   #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 

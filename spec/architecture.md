@@ -198,8 +198,9 @@ All state-mutating HTTP endpoints (`POST /api/v1/*/tx/build`, `POST /api/v1/tx/s
 | `execution_jobs` | Strategy `#8` idempotent solver/arb/liquidation lease queue | `job_id` (PK), `job_type`, `target_ref`, `status`, `tx_hash`, `expected_profit_lovelace` (`NUMERIC(38,0)`), `error_code`, `created_at` |
 | `solver_pnl_ledger` | Strategy `#8` & `#2` realized fee/arb/liquidation PnL accounting | `id`, `job_id`, `tx_hash`, `strategy`, `gross_revenue_lovelace` (`NUMERIC(38,0)`), `tx_and_batcher_fees_lovelace` (`NUMERIC(38,0)`), `net_pnl_lovelace` (`NUMERIC(38,0)`), `slot`, `confirmed_at` |
 | `wallet_associations` | CIP-30 / Lace wallet ownership associations (`Phase 3`) | `bech32_address` (PK), `raw_hex_address`, `payment_key_hash`, `wallet_name`, `network_id`, `balance_lovelace` (`NUMERIC(38,0)`), `verified`, `last_nonce`, `signature_cbor`, `connected_at`, `updated_at` |
-| `p2p_loans` | *(Deferred Phase 2)* Open, Active, Repaid, Cancelled, Liquidated P2P & LP-Collateral loans | `loan_id` (PK), `utxo_ref`, `loan_mode`, `status`, `borrower_cred`, `lender_cred`, `collateral_asset`, `collateral_amount` (`NUMERIC(38,0)`), `principal_asset`, `principal_amount` (`NUMERIC(38,0)`), `interest_amount` (`NUMERIC(38,0)`), `duration_ms`, `deadline_ms`, `raw_datum` (`JSONB`), `slot` |
-| `staking_positions` | LP/Token Staking Vault positions & native delegation cache | `position_id` (PK), `vault_id`, `owner_cred`, `staked_asset`, `staked_amount` (`NUMERIC(38,0)`), `staked_at_ms`, `last_claimed_at_ms`, `utxo_ref`, `status`, `slot` |
+| `p2p_loans` | Open, Active, Repaid, Cancelled, Liquidated P2P & LP-Collateral (`#3`) loans + Option B2 farm enrollment | `loan_id` (PK), `utxo_ref`, `loan_mode`, `status`, `borrower_cred`, `lender_cred`, `collateral_asset`, `collateral_amount` (`NUMERIC(38,0)`), `principal_asset`, `principal_amount` (`NUMERIC(38,0)`), `interest_amount` (`NUMERIC(38,0)`), `duration_ms`, `deadline_ms`, `farm_vault_id`, `last_claimed_at_ms`, `raw_datum` (`JSONB`), `slot` |
+| `farm_vaults` | `ESTUARY` incentive token farm vaults (immediate or `linear_vesting`) | `vault_id` (PK), `vault_nft`, `staked_asset`, `reward_asset`, `reward_balance` (`NUMERIC(38,0)`), `rate_num`, `rate_denom`, `vesting_duration_ms`, `utxo_ref`, `slot` |
+| `staking_positions` | Standalone LP/Token Staking Vault positions & native ADA delegation cache | `position_id` (PK), `vault_id`, `owner_cred`, `staked_asset`, `staked_amount` (`NUMERIC(38,0)`), `staked_at_ms`, `last_claimed_at_ms`, `utxo_ref`, `status`, `slot` |
 
 ### Precision & Rollback Invariants
 
@@ -239,9 +240,11 @@ All state-mutating HTTP endpoints (`POST /api/v1/*/tx/build`, `POST /api/v1/tx/s
 - **Backend (`apps/api/`)**: Implement `settings`, `pools`, `swaps`, `intents` (`#2`), **`engine` (`#8` Multi-DEX Router, Intent Solver, Loan Monitor, Cross-DEX Arb/Liquidation worker with `evalTx` gate & risk caps)**, `tx`, and `indexer` modules with PostgreSQL projections and `IdempotencyInterceptor`.
 - **Frontend (`apps/web/`) & E2E**: Minimal responsive UI for **One-Click Smart Actions Composer** (Collateral Swap, Stop-Loss, Refinance, Best-Route Swap), Pools, and Solver Activity/PnL view + Playwright E2E suite on Yaci DevKit (testing multi-pool routing, arb execution, and conditional stop-loss execution end-to-end).
 
-### Phase 2 — Deferred (Future Improvement): Strategy `#3` (LP-Token Collateral Lending) + P2P Loans + Staking
-- Deferred past MVP so Phase 3 proceeds directly with hardening, Lace CIP-30 wallet association, and Demeter Preprod deployment of Phase 1 (`Settings` + `Pools` + `#2` Smart Actions + `#8` Execution Engine).
-- When resumed: implement `loan_escrow` + `loan_thread` (`p2p-loans.md`) for fixed-term P2P loans and LP-Token Collateral Lending (`#3`), plus LP/Token Staking Vaults (`staking.md`).
+### Phase 2 (Active) — Strategy `#3` (LP-Token Collateral Lending) + Integrated B2 Farming (`ESTUARY`) + Staking
+- **On-chain (`on-chain/`)**:
+  - `loan_escrow` + `loan_thread` (`p2p-loans.md`) for fixed-term P2P loans and **LP-Token Collateral Lending (`#3`)** with dual CIP-31 pool + oracle valuation, `LiquidateUnderwater`, and Option B2 `ClaimFarmRewards`.
+  - `estuary_token`, `staking_position`, `stake_nft`, and `reward_treasury` (`staking.md`) supporting standalone LP farming, Option B2 direct loan-collateral farming, pause-exempt `EmergencyUnstake`, and optional `contracts-library` `linear_vesting` reward schedules.
+- **Off-chain / Backend / UI**: Add `loans.ts` / `staking.ts` builders, NestJS `loans` and `staking` modules, `#8` Execution Engine LP-collateral health monitor & liquidation unwinder, `farm_vaults` + `p2p_loans` + `staking_positions` PostgreSQL projections, and responsive UI tabs.
 
 ### Phase 3 (Active) — Wallet Association, Hardening & Demeter Preprod Deployment
 - **Lace CIP-30 Wallet Association**: Challenge-response CIP-8 `signData` ownership verification, Bech32/balance decoding in `@estuary/shared`, `wallet_associations` persistence, Preprod `networkId === 0` mismatch guard banner, and Lace-first Web UI controls + Preprod readiness dashboard.
