@@ -1,0 +1,16 @@
+# Estuary Web UI (React + Vite + CIP-30)
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+dev: _install
+    npm run dev
+
+clean:
+    @rm -rf node_modules dist

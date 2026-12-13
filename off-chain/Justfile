@@ -1,0 +1,37 @@
+# Off-chain component (MeshJS + contracts-library, beta) — Estuary Settings, Pools & Smart Actions #2
+#
+# @meshsdk/core is pinned in package.json within the Mesh 2 peer range of
+# @contracts-library/meshjs. Re-run `just test` before bumping either package.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Build the importable library into dist/ (JS + type declarations).
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Status: the loaded blueprint, env readiness and the current Settings value.
+dev: _install
+    npm run start
+
+# Check Preprod / Devnet readiness (blueprint, Demeter/Yaci probe, wallet tADA balance).
+preprod-check: _install
+    npx tsx src/cli.ts preprod-check
+
+# Launch EstuarySettings (pause_protocol = false) and save deployment to settings.json.
+settings-init delay="0": _install
+    npx tsx src/cli.ts settings-init {{delay}}
+
+# Pause the protocol: propose pause_protocol = true, then apply it.
+pause: _install
+    npx tsx src/cli.ts pause
+
+# Unpause the protocol: propose pause_protocol = false, then apply it.
+unpause: _install
+    npx tsx src/cli.ts unpause
+
+clean:
+    @rm -rf node_modules dist
