@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/dist
+.env.local
+**/.env.local
+off-chain/.env
+devnet/
+apps/web/
+*.log
+.neon

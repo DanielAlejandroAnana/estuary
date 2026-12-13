@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -5,6 +9,30 @@ import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglit
 import pg from "pg";
 
 import * as schema from "./schema.js";
+
+const DEFI_APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+function readLocalDatabaseUrl(): string {
+  const localEnvPath = resolve(DEFI_APP_ROOT, ".env.local");
+  if (!existsSync(localEnvPath)) return "";
+  for (const rawLine of readFileSync(localEnvPath, "utf-8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (key !== "DATABASE_URL") continue;
+    let val = line.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    return val.trim();
+  }
+  return "";
+}
 
 export type EstuaryDb =
   | NodePgDatabase<typeof schema>
@@ -202,15 +230,25 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
 
   async init(databaseUrl?: string): Promise<void> {
     if (this._db) return;
-    const url = (databaseUrl ?? process.env.DATABASE_URL ?? "").trim();
+    const isTestEnv =
+      process.env.VITEST === "true" ||
+      process.env.NODE_ENV === "test" ||
+      process.env.ESTUARY_OFFLINE_TEST === "1";
+    const url = (
+      databaseUrl !== undefined
+        ? databaseUrl
+        : process.env.DATABASE_URL || (isTestEnv ? "" : readLocalDatabaseUrl())
+    ).trim();
     if (url) {
       this.pgPool = new pg.Pool({ connectionString: url });
       await this.pgPool.query(BOOTSTRAP_SQL);
       this._db = drizzlePg(this.pgPool, { schema });
+      console.log("[DrizzleService] Connected to PostgreSQL");
     } else {
       this.pglite = new PGlite();
       await this.pglite.exec(BOOTSTRAP_SQL);
       this._db = drizzlePglite(this.pglite, { schema });
+      console.log("[DrizzleService] Using embedded PGlite");
     }
   }
 

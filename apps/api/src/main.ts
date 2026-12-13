@@ -147,7 +147,16 @@ async function seedDemoStateIfEmpty(drizzle: DrizzleService, engine: ExecutionEn
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.enableCors();
+  const corsOriginRaw = process.env.CORS_ORIGIN?.trim();
+  if (corsOriginRaw) {
+    const origins = corsOriginRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    app.enableCors({ origin: origins });
+  } else {
+    app.enableCors();
+  }
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle("Estuary DeFi API")

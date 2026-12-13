@@ -12,6 +12,7 @@ import {
   fetchSettingsOnChain,
   hasBundledBlueprint,
   type SeedUtxo,
+  type SettingsDeployment,
   settingsRefFor,
   type TriggerCondition,
 } from "estuary-off-chain";
@@ -109,7 +110,14 @@ export class CardanoTxService {
     if (!hasBundledBlueprint()) {
       return { ok: false as const, reason: "Blueprint not bundled (`just build-on-chain`)" };
     }
-    const deployment = loadDeployment(SETTINGS_JSON_PATH);
+    let deployment = loadDeployment(SETTINGS_JSON_PATH);
+    if (!deployment && process.env.ESTUARY_SETTINGS_JSON?.trim()) {
+      try {
+        deployment = JSON.parse(process.env.ESTUARY_SETTINGS_JSON) as SettingsDeployment;
+      } catch {
+        return { ok: false as const, reason: "Invalid ESTUARY_SETTINGS_JSON environment variable" };
+      }
+    }
     if (!deployment) {
       return { ok: false as const, reason: "EstuarySettings not deployed (`off-chain/settings.json` missing)" };
     }

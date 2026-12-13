@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: estuary-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/v1/engine/status
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CARDANO_NETWORK
+        value: preprod
+      - key: SEED_DEMO
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: DEMETER_API_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ESTUARY_SETTINGS_JSON
+        sync: false
