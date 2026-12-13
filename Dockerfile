@@ -2,8 +2,9 @@
 FROM node:22-slim AS aiken-builder
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && curl -fsSL https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-v1.1.24-x86_64-unknown-linux-gnu.tar.gz \
-     | tar -xz -C /usr/local/bin --strip-components=1 aiken-v1.1.24-x86_64-unknown-linux-gnu/aiken
+  && ARCH=$(uname -m) \
+  && curl -fsSL "https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-${ARCH}-unknown-linux-musl.tar.gz" \
+     | tar -xz -C /usr/local/bin --strip-components=1 "aiken-${ARCH}-unknown-linux-musl/aiken"
 WORKDIR /src/on-chain
 COPY on-chain/ ./
 RUN aiken build
